@@ -1,5 +1,7 @@
 '''
 Sanoj S Vijendra (22b0916)
+Sanskar Shaurya (22b0985)
+Jaladhi Joshi (22b0994)
 '''
 
 from __future__ import annotations
@@ -16,7 +18,6 @@ import sys
 block_id_map = {}
 block_id=0
 transaction_id=0
-# total_txns=0
 coinbase_txns=0
 
 class BlockTree:
@@ -80,11 +81,10 @@ class BlockTree:
         return active
 
 class Peer:
-    def __init__(self, peer_id: int, speed_type: str, cpu_type: str, balance: float = 0.0):
+    def __init__(self, peer_id: int, speed_type: str, cpu_type: str):
         self.id = peer_id
         self.speed_type = speed_type
         self.cpu_type = cpu_type
-        # self.balance = balance
         self.gen = Block(-2, 0, [])
         self.tree = BlockTree(-1)
         self.prev_blk = -1 # previous block being mined on
@@ -92,8 +92,6 @@ class Peer:
         self.mempool_txn_id_map = {}
     def __repr__(self):
         return f"Peer(ID={self.id}, Speed='{self.speed_type}', CPU='{self.cpu_type}')"
-    # def update_balance(self, amount: float):
-    #     self.balance += amount
 
 class transactions:
     def __init__(self, id_x: Peer, id_y: Peer, amount: float, timestamp: float):
@@ -120,7 +118,6 @@ class Block:
         block_id_map[self.id] = self
         self.balance = {}
     def __repr__(self):
-        # return f"Block(ID={self.id}, Prev_Block_ID={self.prev_blk_id}, Transactions={self.txns}, Timestamp={round(self.timestamp/1000,2)}s)"
         return f"Block(ID={self.id}, Prev_Block_ID={self.prev_blk_id}, Timestamp={round(self.timestamp/1000,2)}s)"
     def get_miner_id(self) -> int:
         for txn in self.txns:
@@ -136,6 +133,18 @@ class Blockchain:
             if peer.id == id:
                 return peer
         return None
+    
+    def check_connected(self, topology: dict) -> bool:
+        n = len(self.peers)
+        visited = [False]*n
+        def dfs(u: int):
+            visited[u] = True
+            for v in topology[u]:
+                if not visited[v]:
+                    dfs(v)
+        dfs(0)
+        return all(visited)
+    
     def create_topology(self):
         n = len(self.peers)
         topology = {peer.id: set() for peer in self.peers}
@@ -171,11 +180,13 @@ class Blockchain:
                 if(flag==False):
                     break
                 available_ids.remove(i)
+            flag= flag and self.check_connected(topology)
             if(flag==False):
                 for key in topology:
                     topology[key]=set()
                     flag=True
             else: flag=False
+
         print("Topology Created.")
         self.topology = topology
     def total_hash_power(self) -> int:
@@ -255,7 +266,6 @@ class Simulator:
         print(f"\n--- Simulation Finished at time: {round(self.current_time / 1000, 2)}s ---")
 
     def handle_generate_transaction(self, data):
-        # global total_txns
         peer = self.blockchain.get_peer(data['peer_id'])
         if not peer: return
         num_peers = len(self.blockchain.peers)
@@ -306,72 +316,38 @@ class Simulator:
                 min_timestamp = blk_timestamp
                 peer.prev_blk = blk
         prev_block_id = peer.prev_blk
-        prev_block = block_id_map[peer.prev_blk]
-        old_balance = prev_block.balance.copy()
+        print(f"Time {round(self.current_time/1000,2)}s: Peer{peer.id} started mining on Block{prev_block_id}")
+        mining_power = 10.0/self.total_power if peer.cpu_type=="high CPU" else 1.0/self.total_power
+        blk_delay = np.random.exponential(self.I/mining_power)
+        self.schedule_event(blk_delay,'FINISH_MINING',{'peer_id': peer.id, 'prev_block_id': prev_block_id})
+
+    def handle_finish_mining(self, data):
+        peer = self.blockchain.get_peer(data['peer_id'])
+        if((not peer) or (peer.prev_blk != data['prev_block_id'])):
+            print(f"Peer{data['peer_id']} could not finish mining as that block is no longer leaf of longest chain.")
+            return
         num_txns = random.randint(0,max(min(124, len(peer.mempool))-1,0))
         peer.mempool.sort(key=lambda txn: txn.timestamp)
         txns = []
         i=0
-        txns = []
+        prev_block = block_id_map[peer.prev_blk]
+        curr_block = Block(data['prev_block_id'], self.current_time, [])
+        curr_block.balance = prev_block.balance.copy()
         coinbase = transactions(Peer(-1,"",""),peer,50.0, self.current_time)
         txns.append(coinbase)
-        old_balance[peer.id]+=50.0
+        curr_block.balance[peer.id]+=50.0
         while(len(txns)<num_txns):
             if(i==len(peer.mempool)):
                 break
             txn = peer.mempool[i]
-            # if(txn.id_x.id==-1):
-            #     # txns.append(txn)
-            #     print("Coin base")
-            #     curr_block.balance[txn.id_y.id]+=txn.amount
-            if(old_balance[txn.id_x.id]>=txn.amount):
+            if(curr_block.balance[txn.id_x.id]>=txn.amount):
                 txns.append(txn)
-                old_balance[txn.id_x.id]-=txn.amount
-                old_balance[txn.id_y.id]+=txn.amount
+                curr_block.balance[txn.id_x.id]-=txn.amount
+                curr_block.balance[txn.id_y.id]+=txn.amount
             i+=1
-        print(f"Time {round(self.current_time/1000,2)}s: Peer{peer.id} started mining on Block{prev_block_id}")
-        mining_power = 10.0/self.total_power if peer.cpu_type=="high CPU" else 1.0/self.total_power
-        blk_delay = np.random.exponential(self.I/mining_power)
-        self.schedule_event(blk_delay,'FINISH_MINING',{'peer_id': peer.id, 'prev_block_id': prev_block_id, 'txns': txns, 'balance': old_balance})
-
-    def handle_finish_mining(self, data):
-        peer = self.blockchain.get_peer(data['peer_id'])
-        txns = data['txns']
-        balance = data['balance']
-        if((not peer) or (peer.prev_blk != data['prev_block_id'])):
-            print(f"Peer{data['peer_id']} could not finish mining as that block is no longer leaf of longest chain.")
-            return
-        # id_balance = {peer.id: peer.balance for peer in self.blockchain.peers}
-        # while(len(txns)<num_txns):
-        #     if(i==len(peer.mempool)):
-        #         break
-        #     txn = peer.mempool[i]
-        #     if(txn.id_x.id==-1):
-        #         txns.append(txn)
-        #         id_balance[txn.id_y.id]+=txn.amount
-        #     elif(id_balance[txn.id_x.id]>=txn.amount):
-        #         txns.append(txn)
-        #         id_balance[txn.id_x.id]-=txn.amount
-        #         id_balance[txn.id_y.id]+=txn.amount
-        #     i+=1
-        # prev_block = block_id_map[peer.prev_blk]
-        curr_block = Block(data['prev_block_id'], self.current_time, txns)
-        # curr_block.balance = prev_block.balance.copy()
-        # peer.mempool_txn_id_map[coinbase.id] = coinbase
-        # curr_block.balance[peer.id]+=50.0
-        # curr_block.txns = [coinbase]+txns
-        # print(txns)
-        # print(curr_block.balance)
-        # exit(0)
-        # curr_block.txns = txns.copy()
-        curr_block.balance = balance.copy()
+        curr_block.txns = txns.copy()
         peer.tree.add_block(curr_block.id, curr_block.prev_blk_id)
         for txn in curr_block.txns:
-            # if(txn.id_x.id!=-1):
-            #     txn.id_x.update_balance(-txn.amount)
-            #     txn.id_y.update_balance(txn.amount)
-            # else:
-            #     peer.update_balance(txn.amount)
             peer.mempool_txn_id_map.pop(txn.id, None)
             if txn in peer.mempool:
                 peer.mempool.remove(txn)
@@ -383,24 +359,11 @@ class Simulator:
         self.schedule_event(0, 'START_MINING',{'peer_id': peer.id})
 
     def handle_receive_block(self, data):
-        # global coinbase_txns
         receiver = self.blockchain.get_peer(data['receiver_id'])
         block = data['block']
         if((not receiver) or (block.id in receiver.tree.blocks)):
             return
         print(f"Time {round(self.current_time/1000,2)}s: Peer{receiver.id} received Block{block.id} from Peer{data['sender_id']}.")
-        # txns = block.txns[:]
-        # txns.sort(key=lambda txn: txn.timestamp, reverse=True)
-        # id_balance = {peer.id: peer.balance for peer in self.blockchain.peers}
-        # flag=True
-        # for txn in txns:
-        #     if txn.id_x.id == -1:
-        #         continue
-        #     else:
-        #         if(id_balance[txn.id_x.id]<0):
-        #             flag=False
-        #         id_balance[txn.id_x.id] += txn.amount
-        #         id_balance[txn.id_y.id] -= txn.amount
         prev_block = block_id_map[block.prev_blk_id]
         prev_balances = prev_block.balance.copy()
         txns = block.txns.copy()
@@ -411,23 +374,12 @@ class Simulator:
                 continue
             else:
                 if(prev_balances[txn.id_x.id]<txn.amount):
-                    # print(prev_balances, "lldld", txn.id_x.id, txn.amount)
-                    # exit(0)
                     flag = False
                 else:
                     prev_balances[txn.id_x.id]-=txn.amount
                     prev_balances[txn.id_y.id]+=txn.amount
         if not flag:
             print(f"Time {round(self.current_time/1000,2)}s: Peer{receiver.id} rejected Block{block.id} due to invalid transactions.")
-            # for peer_id in id_balance:
-            #     self.blockchain.get_peer(peer_id).balance = id_balance[peer_id]
-            # blk_miner = block.get_miner_id()
-            # if blk_miner != -1:
-            #     miner = self.blockchain.get_peer(blk_miner)
-            #     for txn in block.txns:
-            #         if((txn.id_x.id!=-1) and (txn not in miner.mempool_txn_id_map)):
-            #             miner.mempool_txn_id_map[txn.id] = txn
-            #             miner.mempool.append(txn)
             return
         print(f"Time {round(self.current_time/1000,2)}s: Peer{receiver.id} received Block{block.id} from Peer{data['sender_id']} and validated it.")
         for txn in block.txns:
@@ -437,7 +389,6 @@ class Simulator:
         old_longest_chain = len(receiver.tree.tree)
         receiver.tree.add_block(block.id, block.prev_blk_id)
         curr_longest_chain = len(receiver.tree.tree)
-        # coinbase_txns+=1
         for neigh in self.blockchain.topology[receiver.id]:
              if neigh != data['sender_id']:
                 msg_len = block.size*1000*8
@@ -518,13 +469,10 @@ if __name__ == "__main__":
                     break
             print(peer.id)
             print(longest_chain)
-            # exit(0)                    
+            # exit(0)              
             
             if(peer.id==block_id_map[longest_chain[0]].get_miner_id()):
                 own_blks+=1
-
-            
-
             parent = peer.tree.tree[-1][longest_chain[0]]
             i=len(peer.tree.tree)-2
             while(parent!=-2 and i>=0):
@@ -556,7 +504,6 @@ if __name__ == "__main__":
     ratio_low = np.mean(ratio_low) if ratio_low else 0
     ratio_high = ratio_cpu.get("high CPU", [])
     ratio_high = np.mean(ratio_high) if ratio_high else 0
-
 
 
     total_txns/=len(blockchain.peers)

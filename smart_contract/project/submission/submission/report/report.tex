@@ -1,0 +1,148 @@
+\documentclass{article}
+\usepackage[utf8]{inputenc}
+\usepackage{subcaption}
+\usepackage{listings}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{titlesec}
+\usepackage{xcolor}
+\usepackage{fancyhdr}
+\usepackage{float}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{geometry}
+\usepackage{xr}
+\graphicspath{ {./images/} }
+
+
+
+\title{Blockchain}
+\author{Jaladhi Joshi , 22b0994\\
+        Sanskar Shaurya, 22b0985\\ 
+        Sanoj Vijendra, 22b0916}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+
+The \texttt{MoneyMarket.sol} contract incorporates several security measures and sanity checks to ensure its robustness, prevent potential exploits, and maintain the protocol's financial stability. These include:
+
+\section*{Access Control}
+\begin{itemize}
+    \item \textbf{Ownable Pattern:} The contract inherits from OpenZeppelin's \texttt{Ownable}, restricting critical administrative functions like setting risk parameters to the contract deployer (owner). This prevents unauthorized modification of core protocol parameters.
+        \begin{itemize}
+            \item \texttt{setRiskParams()} uses the \texttt{onlyOwner} modifier.
+            \item \texttt{setGlobalRiskParams()} uses the \texttt{onlyOwner} modifier.
+        \end{itemize}
+    \item \textbf{MockPriceOracle Access Control:} The associated \texttt{MockPriceOracle} contract also uses \texttt{Ownable} to ensure only the owner can update asset prices (\texttt{setAssetPrice()}). This prevents manipulation of collateral and debt valuation by unauthorized parties within the simulation context.
+\end{itemize}
+
+\section*{Input Validation}
+\begin{itemize}
+    \item \textbf{Non-Zero Amounts:} Core functions interacting with token amounts (\texttt{deposit}, \texttt{withdraw}, \texttt{borrow}, \texttt{repay}) include checks (\texttt{require(amount > 0, ...)}) to prevent operations with zero value, which are nonsensical and could potentially lead to unexpected states or waste gas.
+\end{itemize}
+
+\section*{Solvency and State Integrity Checks}
+\begin{itemize}
+    \item \textbf{Sufficient Collateral for Withdrawal:} The \texttt{withdraw()} function checks if the user has enough deposited collateral to cover the withdrawal amount (\texttt{require(collateralBalance[...] >= amount, ...)}).
+    \item \textbf{Post-Withdrawal Health Factor Check:} Crucially, \texttt{withdraw()} recalculates the user's Health Factor *after* simulating the withdrawal and reverts (\texttt{require(getHealthFactor(...) >= PRECISION, ...)}) if the withdrawal would leave the user's position undercollateralized ($\mathbb{H} < 1$). This prevents users from withdrawing collateral needed to secure their loans.
+    \item \textbf{Borrowing Power Limit:} The \texttt{borrow()} function calculates the user's maximum borrowing capacity based on their collateral value and the collateral factor. It ensures the new loan amount, when added to existing debt, does not exceed this limit (\texttt{require(debtValue + amount\_usd <= borrowingPower, ...)}). This enforces the over-collateralization rule.
+    \item \textbf{Repayment Cap:} The \texttt{repay()} function caps the repayment amount to the user's actual outstanding debt (\texttt{amount = amount > user\_debt ? user\_debt : amount;}), preventing over-repayment and ensuring correct state updates.
+    \item \textbf{Liquidation Health Factor Check:} The \texttt{liquidate()} function requires the target borrower's Health Factor to be below 1 (\texttt{require(healthFactor < PRECISION, ...)}), ensuring only genuinely undercollateralized positions can be liquidated.
+    \item \textbf{Sufficient Collateral for Liquidation Seizure:} The \texttt{liquidate()} function checks if the calculated collateral amount to be seized (\texttt{volatile\_amount}) exceeds the borrower's actual collateral balance. If so, it caps the seized amount to the available balance and proportionally reduces the debt repaid (\texttt{close\_amount}). This prevents seizing more collateral than available.
+    \item \textbf{Meaningful Liquidation Amount Check:} The \texttt{liquidate()} function includes checks (\texttt{if (close\_amount == 0) revert(...)} and \texttt{require(close\_amount > 0, ...)}) to ensure that the debt amount being repaid in a liquidation is greater than zero, preventing zero-value liquidations caused by integer division on very small collateral values or dust debt amounts, or cases where the remaining collateral value is too low.
+    \item \textbf{Price Error Check during Liquidation Adjustment:} Inside the \texttt{liquidate} function, if the seized collateral needs to be capped, the code includes a check (\texttt{if (price\_stable == 0 || ...)}) before recalculating the \texttt{close\_amount} to prevent division by zero in the unlikely event of a price feed error.
+    \item \textbf{Health Factor Calculation Edge Case:} The \texttt{getHealthFactor()} function handles the case where a user has no debt by returning the maximum possible \texttt{uint256} value, representing an infinite (or undefined, but safe) health factor, avoiding division by zero.
+\end{itemize}
+
+\section*{Arithmetic Precision}
+\begin{itemize}
+    \item \textbf{Consistent Precision Handling:} Calculations involving prices, collateral values, and health factors consistently use a \texttt{PRECISION} constant (1e18) to manage fixed-point arithmetic, mitigating potential precision loss typical in Solidity integer math. Percentage calculations use \texttt{PERCENTAGE\_PRECISION} (1e2).
+\end{itemize}
+
+\section{Simulation Results and Analysis}
+
+The following analysis is based on plots generated from the Money Market protocol simulation under dynamic conditions, involving random user actions (deposits, borrows, repayments) and market events (price fluctuations, liquidations) over approximately 190 transactions.
+
+We used the following risk parameters :- 
+\begin{itemize}
+    \item VLToken Colateral factor : 70\%
+    \item VLToken Liquidation Threshold : 80\%
+    \item CLose Factor : 50 \%
+    \item Liquidation Bonus : 5 \%
+\end{itemize}
+    
+
+\subsection{Asset Prices}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{asset_prices.png}
+  % --- End Replacement ---
+  \caption{Asset Prices Over Time}
+  \label{fig:prices}
+\end{figure}
+Figure \ref{fig:prices} shows the simulated price changes for the volatile asset (VLToken) and the stable asset (SBToken). The stable asset price remains constant at \$1.00 as expected. The price of volatile assets decreases to a very small value eventually because of market crash , decrases the price from 30-60 \% but the increase in the price is always less than the decrease, this can be also verified mathemmatically.
+
+\subsection{Total Value Locked (TVL)}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{tvl.png}
+  % --- End Replacement ---
+  \caption{Total Value Locked (TVL)}
+  \label{fig:tvl}
+\end{figure}
+Figure \ref{fig:tvl} tracks the total USD value of collateral (VLToken) deposited in the protocol. We see that eventually the TVL is decreasing to 0, or very less amount. The reason for this is high liquidation rate, which in turn is caused by decrase in the price of VLToken. It casuse, the liquidation to seize all the collateral assets of the user in order to cover the liquidation, so eventually all the collateral is taken out from the market by liquidators. Also becuase of falling prices of VLToken, the value locked decreases.
+
+\subsection{Total Outstanding Borrowings}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{total_borrows.png}
+  % --- End Replacement ---
+  \caption{Total Outstanding Borrowings}
+  \label{fig:borrows}
+\end{figure}
+Figure \ref{fig:borrows} displays the total USD value of active loans (SBToken borrowed). Borrowing activity increases significantly when users deposit collateral and perceive their positions as safe.
+
+\subsection{Average Health Factor}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{health_factor.png}
+  % --- End Replacement ---
+  \caption{Average Health Factor (of active borrowers)}
+  \label{fig:hf}
+\end{figure}
+Figure \ref{fig:hf} This plot can be misleading, showing avg health factor very high, even though the market is actually bad for taking loan at the end. This is because, after checking from the logds, we observed that , almost all the users, had a health factor of 0, because all their colateral was seized, except, 1 or 2 users, who had repaid a large portion of their debt during the REPAY event and due to lack of WITHDRAW events in simualtion, the colateral they submitted at the beginning is alwyas locked in. So their health factor skyrockets, and hence the average is very high., but infact most of them are 0.
+
+\subsection{Under-collateralized Debt}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{under_collateralized_debt.png}
+  % --- End Replacement ---
+  \caption{Under-collateralized Debt (Health Factor < 1)}
+  \label{fig:ucd}
+\end{figure}
+Figure \ref{fig:ucd} We can observe that at the end,, the undercolateralized debt is almost equal to the outstanding borrowings. This is because of the total market crash and collateral seized of most users
+
+\subsection{Cumulative Liquidations}
+\begin{figure}[H]
+  \centering
+  % --- Using actual image filename ---
+  \includegraphics[width=0.9\textwidth]{cumulative_liquidations.png}
+  % --- End Replacement ---
+  \caption{Cumulative Liquidations}
+  \label{fig:liquidations}
+\end{figure}
+Figure \ref{fig:liquidations} shows the running total USD value of debt repaid through liquidations. Liquidations occur in distinct steps, typically following market crashes that push health factors below 1 (as seen in Fig \ref{fig:hf} and \ref{fig:ucd}). 
+
+
+
+\end{document}
